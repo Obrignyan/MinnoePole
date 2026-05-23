@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>C4 Defuse Game</title>
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #2c3e50;
+            color: white;
+            font-family: sans-serif;
+            user-select: none;
+        }
+
+        #game-container {
+            display: none;
+            text-align: center;
+        }
+
+        #grid {
+            display: grid;
+            grid-template-columns: repeat(15, 30px);
+            grid-template-rows: repeat(15, 30px);
+            gap: 2px;
+            background-color: #7f8c8d;
+            border: 5px solid #34495e;
+            margin-bottom: 20px;
+        }
+
+        .cell {
+            width: 30px;
+            height: 30px;
+            background-color: #bdc3c7;
+        }
+
+        .player {
+            background-color: #3498db !important;
+            border-radius: 50%;
+        }
+
+        .bomb {
+            background-color: #e74c3c !important; /* Красный C4 */
+        }
+
+        .bomb.defused {
+            background-color: #2ecc71 !important; /* Зеленый после разминирования */
+        }
+
+        #ui {
+            margin-bottom: 10px;
+            font-size: 20px;
+        }
+
+        #defuse-bar {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 20px;
+            visibility: hidden;
+        }
+
+        .cube {
+            width: 20px;
+            height: 20px;
+            background-color: #2ecc71;
+            border: 1px solid #000;
+            transition: background-color 0.2s;
+        }
+
+        .cube.black {
+            background-color: #000;
+        }
+
+        #menu {
+            text-align: center;
+            background: #34495e;
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            margin: 10px;
+            background: #e67e22;
+            border: none;
+            color: white;
+            border-radius: 5px;
+        }
+
+        button:hover { background: #d35400; }
+    </style>
+</head>
+<body>
+
+    <!-- Главное меню -->
+    <div id="menu">
+        <h1>Разминирование C4</h1>
+        <p>Выберите сложность:</p>
+        <button onclick="startGame(1)">Легко (1 бомба, 1 мин)</button>
+        <button onclick="startGame(3)">Средне (3 бомбы, 3 мин)</button>
+        <button onclick="startGame(5)">Сложно (5 бомб, 5 мин)</button>
+        <p style="font-size: 14px; color: #bdc3c7;">Управление: Стрелки / WASD<br>Разминирование: Зажать E или У</p>
+    </div>
+
+    <!-- Игровой экран -->
+    <div id="game-container">
+        <div id="ui">
+            Время: <span id="timer">00:00</span> | Бомб осталось: <span id="bomb-count">0</span>
+        </div>
+        <div id="grid"></div>
+        <div id="defuse-bar">
+            <div class="cube"></div>
+            <div class="cube"></div>
+            <div class="cube"></div>
+            <div class="cube"></div>
+            <div class="cube"></div>
+        </div>
+    </div>
+
+    <script>
+        const GRID_SIZE = 15;
+        let playerPos = { x: 0, y: 0 };
+        let bombs = [];
+        let timeLeft = 0;
+        let timerInterval;
+        let defuseInterval;
+        let currentDefuseProgress = 0;
+        let isKeyHeld = false;
+        let gameActive = false;
+
+        const gridElement = document.getElementById('grid');
+        const timerElement = document.getElementById('timer');
+        const bombCountElement = document.getElementById('bomb-count');
+        const defuseBar = document.getElementById('defuse-bar');
+        const cubes = document.querySelectorAll('.cube');
+
+        function startGame(bombNum) {
+            document.getElementById('menu').style.display = 'none';
+            document.getElementById('game-container').style.display = 'block';
+            
+            // Настройки сложности
+            timeLeft = bombNum * 60;
+            bombs = [];
+            gameActive = true;
+
+            // Создание случайных позиций для бомб
+            while(bombs.length < bombNum) {
+                let b = { x: Math.floor(Math.random() * GRID_SIZE), y: Math.floor(Math.random() * GRID_SIZE) };
+                if ((b.x !== 0 || b.y !== 0) && !bombs.some(existing => existing.x === b.x && existing.y === b.y)) {
+                    bombs.push(b);
+                }
+            }
+
+            playerPos = { x: 0, y: 0 };
+            initGrid();
+            startTimer();
+            updateUI();
+        }
+
+        function initGrid() {
+            gridElement.innerHTML = '';
+            for (let y = 0; y < GRID_SIZE; y++) {
+                for (let x = 0; x < GRID_SIZE; x++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('cell');
+                    cell.id = `cell-${x}-${y}`;
+                    gridElement.appendChild(cell);
+                }
+            }
+            draw();
+        }
+
+        function draw() {
+            document.querySelectorAll('.cell').forEach(c => c.classList.remove('player', 'bomb', 'defused'));
+            
+            // Рисуем игрока
+            document.getElementById(`cell-${playerPos.x}-${playerPos.y}`).classList.add('player');
+            
+            // Рисуем бомбы
+            bombs.forEach(b => {
+                const el = document.getElementById(`cell-${b.x}-${b.y}`);
+                if (b.defused) el.classList.add('defused');
+                else el.classList.add('bomb');
+            });
+        }
+
+        function startTimer() {
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                updateUI();
+                if (timeLeft <= 0) gameOver("Время вышло!");
+            }, 1000);
+        }
+
+        function updateUI() {
+            const mins = Math.floor(timeLeft / 60);
+            const secs = timeLeft % 60;
+            timerElement.innerText = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+            bombCountElement.innerText = bombs.filter(b => !b.defused).length;
+        }
+
+        function movePlayer(dx, dy) {
+            if (!gameActive) return;
+
+            let newX = playerPos.x + dx;
+            let newY = playerPos.y + dy;
+
+            if (newX >= 0 && newX < GRID_SIZE && newY >= 0 && newY < GRID_SIZE) {
+                playerPos.x = newX;
+                playerPos.y = newY;
+
+                // Проверка: наступил ли на бомбу?
+                bombs.forEach(b => {
+                    if (!b.defused && b.x === playerPos.x && b.y === playerPos.y) {
+                        gameOver("БУМ! Вы наступили на C4!");
+                    }
+                });
+                draw();
+            }
+        }
+
+        function checkAdjacentBomb() {
+            return bombs.find(b => {
+                if (b.defused) return false;
+                const dist = Math.abs(b.x - playerPos.x) + Math.abs(b.y - playerPos.y);
+                return dist === 1; // Только соседние клетки (без диагоналей)
+            });
+        }
+
+        function handleKeyDown(e) {
+            const key = e.key.toUpperCase();
+            if (key === 'ARROWUP' || key === 'W') movePlayer(0, -1);
+            if (key === 'ARROWDOWN' || key === 'S') movePlayer(0, 1);
+            if (key === 'ARROWLEFT' || key === 'A') movePlayer(-1, 0);
+            if (key === 'ARROWRIGHT' || key === 'D') movePlayer(1, 0);
+
+            if ((key === 'E' || key === 'У') && !isKeyHeld) {
+                isKeyHeld = true;
+                startDefusing();
+            }
+        }
+
+        function handleKeyUp(e) {
+            const key = e.key.toUpperCase();
+            if (key === 'E' || key === 'У') {
+                isKeyHeld = false;
+                stopDefusing();
+            }
+        }
+
+        function startDefusing() {
+            const bomb = checkAdjacentBomb();
+            if (!bomb) return;
+
+            defuseBar.style.visibility = 'visible';
+            currentDefuseProgress = 0;
+            cubes.forEach(c => c.classList.remove('black'));
+
+            defuseInterval = setInterval(() => {
+                // Проверяем, всё ещё ли игрок рядом с этой же бомбой
+                if (!checkAdjacentBomb() || !isKeyHeld) {
+                    stopDefusing();
+                    return;
+                }
+
+                currentDefuseProgress++;
+                if (currentDefuseProgress <= 5) {
+                    cubes[currentDefuseProgress - 1].classList.add('black');
+                }
+
+                if (currentDefuseProgress === 5) {
+                    bomb.defused = true;
+                    stopDefusing();
+                    draw();
+                    updateUI();
+                    if (bombs.every(b => b.defused)) {
+                        gameOver("ПОБЕДА! Все бомбы разминированы!", true);
+                    }
+                }
+            }, 1000);
+        }
+
+        function stopDefusing() {
+            clearInterval(defuseInterval);
+            defuseBar.style.visibility = 'hidden';
+            cubes.forEach(c => c.classList.remove('black'));
+        }
+
+        function gameOver(msg, win = false) {
+            gameActive = false;
+            clearInterval(timerInterval);
+            clearInterval(defuseInterval);
+            alert(msg);
+            location.reload();
+        }
+
+        window.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('keyup', handleKeyUp);
+
+    </script>
+</body>
+</html>
